@@ -1,0 +1,223 @@
+import { useState, useEffect } from 'react';
+import { base44 } from '@/api/base44Client';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
+import { createPageUrl } from '../utils';
+import QuizCard from '../components/learn/QuizCard';
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Progress } from "@/components/ui/progress";
+import { ArrowLeft, CheckCircle, BookOpen, Trophy } from "lucide-react";
+import ReactMarkdown from 'react-markdown';
+
+export default function TopicView() {
+    const [user, setUser] = useState(null);
+    const [currentQuizIndex, setCurrentQuizIndex] = useState(0);
+    const [quizResults, setQuizResults] = useState([]);
+    const [showQuiz, setShowQuiz] = useState(false);
+    
+    const urlParams = new URLSearchParams(window.location.search);
+    const topicId = urlParams.get('topicId');
+
+    useEffect(() => {
+        base44.auth.me().then(setUser).catch(() => {});
+    }, []);
+
+    const queryClient = useQueryClient();
+
+    const { data: topic } = useQuery({
+        queryKey: ['topic', topicId],
+        queryFn: async () => {
+            const topics = await base44.entities.Topic.filter({ id: topicId });
+            return topics[0];
+        },
+        enabled: !!topicId
+    });
+
+    const { data: quizzes = [] } = useQuery({
+        queryKey: ['quizzes', topicId],
+        queryFn: () => base44.entities.Quiz.filter({ topic_id: topicId }),
+        enabled: !!topicId,
+        initialData: []
+    });
+
+    const { data: progress } = useQuery({
+        queryKey: ['progress', topicId, user?.email],
+        queryFn: async () => {
+            const prog = await base44.entities.UserProgress.filter({ 
+                topic_id: topicId,
+                created_by: user.email 
+            });
+            return prog[0];
+        },
+        enabled: !!topicId && !!user
+    });
+
+    const updateProgressMutation = useMutation({
+        mutationFn: async (data) => {
+            if (progress?.id) {
+                return base44.entities.UserProgress.update(progress.id, data);
+            } else {
+                return base44.entities.UserProgress.create({ topic_id: topicId, ...data });
+            }
+        },
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['progress', topicId, user?.email] });
+            queryClient.invalidateQueries({ queryKey: ['user-progress', user?.email] });
+        }
+    });
+
+    const handleStartQuiz = () => {
+        setShowQuiz(true);
+        setCurrentQuizIndex(0);
+        setQuizResults([]);
+        if (!progress || progress.status === 'not_started') {
+            updateProgressMutation.mutate({ status: 'in_progress', progress_percentage: 50 });
+        }
+    };
+
+    const handleQuizAnswer = (isCorrect) => {
+        const newResults = [...quizResults, isCorrect];
+        setQuizResults(newResults);
+        
+        if (currentQuizIndex < quizzes.length - 1) {
+            setTimeout(() => setCurrentQuizIndex(currentQuizIndex + 1), 1500);
+        } else {
+            const score = Math.round((newResults.filter(r => r).length / newResults.length) * 100);
+            updateProgressMutation.mutate({
+                status: 'completed',
+                progress_percentage: 100,
+                quiz_score: score,
+                completed_at: new Date().toISOString()
+            });
+        }
+    };
+
+    const isQuizComplete = showQuiz && currentQuizIndex >= quizzes.length;
+    const quizScore = isQuizComplete 
+        ? Math.round((quizResults.filter(r => r).length / quizResults.length) * 100)
+        : 0;
+
+    if (!topic) {
+        return (
+            <div className="min-h-screen flex items-center justify-center">
+                <p>Loading...</p>
+            </div>
+        );
+    }
+
+    return (
+        <div className="min-h-screen bg-gradient-to-br from-slate-50 to-blue-50 p-6">
+            <div className="max-w-4xl mx-auto">
+                <Link to={createPageUrl('Learn')}>
+                    <Button variant="ghost" className="mb-6">
+                        <ArrowLeft className="mr-2 h-4 w-4" />
+                        Back to Topics
+                    </Button>
+                </Link>
+
+                {!showQuiz ? (
+                    <Card className="border-2">
+                        <CardHeader className="space-y-4">
+                            <div className="flex items-start justify-between">
+                                <div>
+                                    <CardTitle className="text-3xl mb-2">{topic.title}</CardTitle>
+                                    <p className="text-slate-600">{topic.description}</p>
+                                </div>
+                                {progress?.status === 'completed' && (
+                                    <CheckCircle className="h-8 w-8 text-green-600" />
+                                )}
+                            </div>
+                            {progress && progress.progress_percentage > 0 && (
+                                <div className="space-y-2">
+                                    <div className="flex justify-between text-sm">
+                                        <span className="text-slate-600">Progress</span>
+                                        <span className="font-medium">{progress.progress_percentage}%</span>
+                                    </div>
+                                    <Progress value={progress.progress_percentage} />
+                                </div>
+                            )}
+                        </CardHeader>
+                        <CardContent className="space-y-6">
+                            <div className="prose prose-slate max-w-none">
+                                <ReactMarkdown>{topic.content}</ReactMarkdown>
+                            </div>
+
+                            {quizzes.length > 0 && (
+                                <div className="pt-6 border-t">
+                                    <div className="bg-blue-50 border border-blue-200 rounded-lg p-6">
+                                        <div className="flex items-center gap-3 mb-4">
+                                            <Trophy className="h-6 w-6 text-blue-600" />
+                                            <h3 className="text-xl font-semibold text-slate-900">
+                                                Test Your Knowledge
+                                            </h3>
+                                        </div>
+                                        <p className="text-slate-600 mb-4">
+                                            Take a quiz with {quizzes.length} questions to test what you've learned
+                                        </p>
+                                        <Button 
+                                            onClick={handleStartQuiz}
+                                            className="bg-blue-600 hover:bg-blue-700"
+                                        >
+                                            <BookOpen className="mr-2 h-4 w-4" />
+                                            Start Quiz
+                                        </Button>
+                                    </div>
+                                </div>
+                            )}
+                        </CardContent>
+                    </Card>
+                ) : isQuizComplete ? (
+                    <Card className="border-2">
+                        <CardHeader>
+                            <CardTitle className="text-2xl">Quiz Complete! 🎉</CardTitle>
+                        </CardHeader>
+                        <CardContent className="space-y-6">
+                            <div className="text-center py-8">
+                                <div className="inline-flex items-center justify-center w-24 h-24 rounded-full bg-gradient-to-br from-green-400 to-green-600 mb-4">
+                                    <Trophy className="h-12 w-12 text-white" />
+                                </div>
+                                <h2 className="text-4xl font-bold text-slate-900 mb-2">
+                                    {quizScore}%
+                                </h2>
+                                <p className="text-slate-600">
+                                    You got {quizResults.filter(r => r).length} out of {quizResults.length} correct
+                                </p>
+                            </div>
+
+                            <div className="flex gap-4">
+                                <Link to={createPageUrl('Learn')} className="flex-1">
+                                    <Button variant="outline" className="w-full">
+                                        Back to Topics
+                                    </Button>
+                                </Link>
+                                <Button 
+                                    onClick={() => {
+                                        setShowQuiz(false);
+                                        setCurrentQuizIndex(0);
+                                        setQuizResults([]);
+                                    }}
+                                    className="flex-1 bg-blue-600 hover:bg-blue-700"
+                                >
+                                    Review Content
+                                </Button>
+                            </div>
+                        </CardContent>
+                    </Card>
+                ) : (
+                    <div className="space-y-4">
+                        <div className="flex justify-between items-center text-sm text-slate-600">
+                            <span>Question {currentQuizIndex + 1} of {quizzes.length}</span>
+                            <span>{quizResults.filter(r => r).length} correct</span>
+                        </div>
+                        <Progress value={((currentQuizIndex) / quizzes.length) * 100} />
+                        <QuizCard 
+                            quiz={quizzes[currentQuizIndex]}
+                            onAnswer={handleQuizAnswer}
+                        />
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+}
