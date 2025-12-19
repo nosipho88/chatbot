@@ -1,0 +1,128 @@
+mport { useState, useEffect } from 'react';
+import { base44 } from '@/api/base44Client';
+import { useQuery } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
+import { createPageUrl } from '../utils';
+import TopicCard from '../components/learn/TopicCard';
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Input } from "@/components/ui/input";
+import { Search, Filter } from "lucide-react";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+
+export default function Learn() {
+    const [user, setUser] = useState(null);
+    const [searchQuery, setSearchQuery] = useState('');
+    const [difficultyFilter, setDifficultyFilter] = useState('all');
+    const [categoryFilter, setCategoryFilter] = useState('all');
+
+    useEffect(() => {
+        base44.auth.me().then(setUser).catch(() => {});
+    }, []);
+
+    const { data: topics = [], isLoading } = useQuery({
+        queryKey: ['topics'],
+        queryFn: () => base44.entities.Topic.list('order'),
+        initialData: []
+    });
+
+    const { data: progressData = [] } = useQuery({
+        queryKey: ['user-progress', user?.email],
+        queryFn: () => base44.entities.UserProgress.filter({ created_by: user.email }),
+        enabled: !!user,
+        initialData: []
+    });
+
+    const handleStartTopic = (topic) => {
+        const urlParams = new URLSearchParams();
+        urlParams.set('topicId', topic.id);
+        window.location.href = createPageUrl('TopicView') + '?' + urlParams.toString();
+    };
+
+    const filteredTopics = topics.filter(topic => {
+        const matchesSearch = topic.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+                            topic.description.toLowerCase().includes(searchQuery.toLowerCase());
+        const matchesDifficulty = difficultyFilter === 'all' || topic.difficulty === difficultyFilter;
+        const matchesCategory = categoryFilter === 'all' || topic.category === categoryFilter;
+        return matchesSearch && matchesDifficulty && matchesCategory;
+    });
+
+    return (
+        <div className="min-h-screen bg-gradient-to-br from-slate-50 to-blue-50 p-6">
+            <div className="max-w-7xl mx-auto">
+                <div className="mb-8">
+                    <h1 className="text-4xl font-bold text-slate-900 mb-2">Learning Topics</h1>
+                    <p className="text-slate-600">Explore AI topics tailored to your skill level</p>
+                </div>
+
+                {/* Filters */}
+                <div className="mb-8 space-y-4">
+                    <div className="relative">
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-slate-400" />
+                        <Input
+                            placeholder="Search topics..."
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            className="pl-10 bg-white"
+                        />
+                    </div>
+
+                    <div className="flex flex-wrap gap-4">
+                        <Select value={difficultyFilter} onValueChange={setDifficultyFilter}>
+                            <SelectTrigger className="w-40 bg-white">
+                                <SelectValue placeholder="Difficulty" />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="all">All Levels</SelectItem>
+                                <SelectItem value="beginner">Beginner</SelectItem>
+                                <SelectItem value="intermediate">Intermediate</SelectItem>
+                                <SelectItem value="advanced">Advanced</SelectItem>
+                            </SelectContent>
+                        </Select>
+
+                        <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+                            <SelectTrigger className="w-48 bg-white">
+                                <SelectValue placeholder="Category" />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="all">All Categories</SelectItem>
+                                <SelectItem value="fundamentals">Fundamentals</SelectItem>
+                                <SelectItem value="machine_learning">Machine Learning</SelectItem>
+                                <SelectItem value="deep_learning">Deep Learning</SelectItem>
+                                <SelectItem value="nlp">NLP</SelectItem>
+                                <SelectItem value="computer_vision">Computer Vision</SelectItem>
+                                <SelectItem value="ethics">Ethics</SelectItem>
+                            </SelectContent>
+                        </Select>
+                    </div>
+                </div>
+
+                {/* Topics Grid */}
+                {isLoading ? (
+                    <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
+                        {[1, 2, 3, 4, 5, 6].map(i => (
+                            <div key={i} className="h-64 bg-white rounded-lg animate-pulse" />
+                        ))}
+                    </div>
+                ) : filteredTopics.length > 0 ? (
+                    <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
+                        {filteredTopics.map(topic => {
+                            const progress = progressData.find(p => p.topic_id === topic.id);
+                            return (
+                                <TopicCard
+                                    key={topic.id}
+                                    topic={topic}
+                                    progress={progress}
+                                    onStart={handleStartTopic}
+                                />
+                            );
+                        })}
+                    </div>
+                ) : (
+                    <div className="text-center py-16">
+                        <p className="text-slate-500 text-lg">No topics found matching your filters</p>
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+}
